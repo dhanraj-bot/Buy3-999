@@ -1,0 +1,178 @@
+{%- comment -%}
+  DOTD "Buy N @ ₹999" cart offer banner (display only).
+
+  - Counts cart units whose product belongs to the configured collection (settings.dotd_collection).
+  - Shows a progress state below the required quantity, and an "unlocked" state at/above it.
+  - The actual fixed price is enforced by the GoKwik offer at checkout; this banner only
+    communicates the deal. The Shopify cart subtotal itself stays at full price.
+  - Detection is pure Liquid so it recomputes automatically every time the cart section
+    re-renders on a cart update (see assets/cart.js Section Rendering refresh).
+
+  Bundle savings use the FIRST `required` units in cart order (matches the "first 3" rule).
+  If you set the GoKwik offer to bundle a different 3 (e.g. cheapest), adjust the
+  bundle_total accumulation below so the displayed saving matches what GoKwik charges.
+{%- endcomment -%}
+
+{%- liquid
+  assign dotd_enabled = settings.dotd_enable
+  assign required = settings.dotd_required_qty | default: 3
+  assign bundle_price = settings.dotd_bundle_price | plus: 0
+  assign symbol = settings.dotd_currency_symbol | default: '₹'
+  assign title = settings.dotd_title | default: 'Deal of the Day'
+  assign target_handle = settings.dotd_collection.handle
+
+  assign dotd_qty = 0
+  assign bundle_total = 0
+  assign needed = required
+
+  for item in cart.items
+    # A cart line is eligible when its product belongs to the configured collection
+    # (settings.dotd_collection, e.g. New Arrivals). /cart.js can't see collections,
+    # so this detection is intentionally Liquid-only and recomputes on each re-render.
+    assign is_eligible = false
+    if target_handle != blank
+      for c in item.product.collections
+        if c.handle == target_handle
+          assign is_eligible = true
+          break
+        endif
+      endfor
+    endif
+    if is_eligible
+      assign dotd_qty = dotd_qty | plus: item.quantity
+      if needed > 0
+        assign take = item.quantity
+        if take > needed
+          assign take = needed
+        endif
+        assign line_add = item.final_price | times: take
+        assign bundle_total = bundle_total | plus: line_add
+        assign needed = needed | minus: take
+      endif
+    endif
+  endfor
+
+  assign bundle_price_cents = bundle_price | times: 100
+  assign savings_cents = bundle_total | minus: bundle_price_cents
+  if savings_cents < 0
+    assign savings_cents = 0
+  endif
+  assign savings_rupees = savings_cents | divided_by: 100
+
+  assign remaining = required | minus: dotd_qty
+  assign progress_pct = dotd_qty | times: 100 | divided_by: required
+  if progress_pct > 100
+    assign progress_pct = 100
+  endif
+
+  assign is_unlocked = false
+  if dotd_qty >= required
+    assign is_unlocked = true
+  endif
+-%}
+
+{%- if dotd_enabled and dotd_qty > 0 -%}
+  {%- style -%}
+    .dotd-offer {
+      font-family: 'Montserrat', sans-serif;
+      border: 1px solid #d8efdd;
+      background: #f4fbf6;
+      border-radius: 8px;
+      padding: 14px 16px;
+      display: grid;
+      gap: 10px;
+    }
+    .dotd-offer.is-unlocked {
+      border-color: #b9e6c4;
+      background: #ecf9f0;
+    }
+    .dotd-offer__head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .dotd-offer__badge {
+      flex: 0 0 auto;
+      font-size: 18px;
+      line-height: 1;
+    }
+    .dotd-offer__title {
+      font-size: 13px;
+      font-weight: 700;
+      color: #189037;
+      letter-spacing: .02em;
+      text-transform: uppercase;
+      margin: 0;
+    }
+    .dotd-offer__msg {
+      font-size: 13px;
+      font-weight: 600;
+      line-height: 18px;
+      color: #2a2e35;
+      margin: 0;
+    }
+    .dotd-offer__msg strong { color: #189037; }
+    .dotd-offer__save {
+      font-size: 12px;
+      font-weight: 700;
+      color: #189037;
+    }
+    .dotd-offer__bar {
+      position: relative;
+      height: 6px;
+      border-radius: 999px;
+      background: #e2efe6;
+      overflow: hidden;
+    }
+    .dotd-offer__bar-fill {
+      position: absolute;
+      inset-block: 0;
+      inset-inline-start: 0;
+      height: 100%;
+      border-radius: 999px;
+      background: #189037;
+      transition: width .3s ease;
+    }
+    .dotd-offer__note {
+      font-size: 11px;
+      font-weight: 500;
+      color: #6b7280;
+      margin: 0;
+    }
+  {%- endstyle -%}
+
+  <div
+    class="dotd-offer{% if is_unlocked %} is-unlocked{% endif %}"
+    role="status"
+    aria-live="polite"
+    data-dotd-offer
+    data-dotd-qty="{{ dotd_qty }}"
+    data-dotd-required="{{ required }}"
+  >
+    <div class="dotd-offer__head">
+      <span class="dotd-offer__badge" aria-hidden="true">{% if is_unlocked %}🎉{% else %}🛍️{% endif %}</span>
+      <p class="dotd-offer__title">{{ title }}</p>
+    </div>
+
+    {%- if is_unlocked -%}
+      <p class="dotd-offer__msg">
+        {{ required }} {{ title }} {% if required == 1 %}product{% else %}products{% endif %} added —
+        pay just <strong>{{ symbol }}{{ bundle_price }}</strong> at checkout.
+      </p>
+      {%- if savings_rupees > 0 -%}
+        <span class="dotd-offer__save">You save {{ symbol }}{{ savings_rupees }}</span>
+      {%- endif -%}
+    {%- else -%}
+      <p class="dotd-offer__msg">
+        Add <strong>{{ remaining }}</strong> more {{ title }}
+        {% if remaining == 1 %}product{% else %}products{% endif %}
+        to get any {{ required }} for <strong>{{ symbol }}{{ bundle_price }}</strong>!
+      </p>
+      <div class="dotd-offer__bar" aria-hidden="true">
+        <span class="dotd-offer__bar-fill" style="width: {{ progress_pct }}%;"></span>
+      </div>
+    {%- endif -%}
+
+    <p class="dotd-offer__note">{{ symbol }}{{ bundle_price }} price applied automatically at checkout.</p>
+  </div>
+{%- endif -%}
